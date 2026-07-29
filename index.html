@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sorteador de Chat do YouTube Live</title>
+    <style>
+        :root {
+            --primary: #ff0000;
+            --bg: #121212;
+            --card: #1e1e1e;
+            --text: #ffffff;
+            --accent: #22c55e;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: var(--bg);
+            color: var(--text);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            margin: 0;
+            padding: 20px;
+            box-sizing: border-box;
+        }
+
+        .container {
+            background-color: var(--card);
+            padding: 30px;
+            border-radius: 12px;
+            box-shadow: 0 8px 24px rgba(0,0,0,0.5);
+            max-width: 500px;
+            width: 100%;
+            text-align: center;
+        }
+
+        h1 {
+            color: var(--primary);
+            margin-bottom: 20px;
+            font-size: 1.8rem;
+        }
+
+        .form-group {
+            margin-bottom: 15px;
+            text-align: left;
+        }
+
+        label {
+            display: block;
+            margin-bottom: 5px;
+            font-size: 0.9rem;
+            color: #aaa;
+        }
+
+        input {
+            width: 100%;
+            padding: 12px;
+            border-radius: 6px;
+            border: 1px solid #333;
+            background-color: #2a2a2a;
+            color: #fff;
+            box-sizing: border-box;
+            font-size: 1rem;
+        }
+
+        input:focus {
+            outline: none;
+            border-color: var(--primary);
+        }
+
+        button {
+            width: 100%;
+            padding: 14px;
+            background-color: var(--primary);
+            color: white;
+            border: none;
+            border-radius: 6px;
+            font-size: 1.1rem;
+            font-weight: bold;
+            cursor: pointer;
+            transition: background 0.2s;
+            margin-top: 10px;
+        }
+
+        button:hover {
+            background-color: #cc0000;
+        }
+
+        .status {
+            margin-top: 15px;
+            font-size: 0.9rem;
+            color: #888;
+        }
+
+        .winner-box {
+            margin-top: 25px;
+            padding: 20px;
+            background-color: #2a2a2a;
+            border: 2px dashed var(--accent);
+            border-radius: 8px;
+            display: none;
+        }
+
+        .winner-box h2 {
+            margin: 0 0 10px 0;
+            color: var(--accent);
+        }
+
+        .winner-name {
+            font-size: 1.5rem;
+            font-weight: bold;
+            word-break: break-all;
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>🎉 Sorteio YouTube Live</h1>
+    
+    <div class="form-group">
+        <label for="liveUrl">URL da Live ou ID do Vídeo:</label>
+        <input type="text" id="liveUrl" placeholder="Ex: https://www.youtube.com/watch?v=XXXXXXXXXXX">
+    </div>
+
+    <div class="form-group">
+        <label for="hashtag">Hashtag / Palavra-chave do Sorteio:</label>
+        <input type="text" id="hashtag" value="#parecifm">
+    </div>
+
+    <button id="drawBtn" onclick="realizarSorteio()">BUSCAR & SORTEAR</button>
+
+    <div id="status" class="status"></div>
+
+    <div id="winnerBox" class="winner-box">
+        <h2>🏆 GANHADOR(A)!</h2>
+        <div id="winnerName" class="winner-name">-</div>
+    </div>
+</div>
+
+<script>
+    function extrairVideoId(url) {
+        if (!url) return null;
+        if (url.length === 11 && !url.includes('/')) return url;
+        const regExp = /(?:youtube\.com\/(?:[^\/]+\/.+\/|(?:v|e(?:mbed)?|live|live_chat)\/|.*[?&]v=)|youtu\.be\/)([^"&?\/\s]{11})/;
+        const match = url.match(regExp);
+        return (match && match[1]) ? match[1] : null;
+    }
+
+    async function realizarSorteio() {
+        const urlInput = document.getElementById('liveUrl').value.trim();
+        const hashtag = document.getElementById('hashtag').value.trim().toLowerCase();
+        const statusDiv = document.getElementById('status');
+        const winnerBox = document.getElementById('winnerBox');
+        const winnerName = document.getElementById('winnerName');
+
+        const videoId = extrairVideoId(urlInput);
+
+        if (!videoId) {
+            statusDiv.innerText = '❌ Erro: Não foi possível encontrar o ID de 11 letras do vídeo no seu link.';
+            return;
+        }
+
+        statusDiv.innerText = `Buscando chat da live (ID: ${videoId})...`;
+        winnerBox.style.display = 'none';
+
+        try {
+            // Usando corsproxy.io que é mais rápido e falha menos com o YouTube
+            const targetUrl = encodeURIComponent(`https://www.youtube.com/watch?v=${videoId}`);
+            const response = await fetch(`https://corsproxy.io/?${targetUrl}`);
+            
+            if (!response.ok) throw new Error('Falha ao conectar no YouTube.');
+            
+            const htmlText = await response.text();
+
+            const apiKeyMatch = htmlText.match(/"INNERTUBE_API_KEY":"([^"]+)"/);
+            const continuationMatch = htmlText.match(/"continuation":"([^"]+)"/);
+
+            if (!apiKeyMatch || !continuationMatch) {
+                statusDiv.innerText = '❌ Erro: O chat ao vivo não foi encontrado. A live já acabou ou está privada?';
+                return;
+            }
+
+            const apiKey = apiKeyMatch[1];
+            const continuation = continuationMatch[1];
+
+            statusDiv.innerText = 'Lendo mensagens do chat...';
+
+            const chatRes = await fetch(`https://www.youtube.com/youtubei/v1/live_chat/get_live_chat?key=${apiKey}`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    context: { client: { clientName: "WEB", clientVersion: "2.20230000.00.00" } },
+                    continuation: continuation
+                })
+            });
+
+            const chatData = await chatRes.json();
+            const actions = chatData.continuationContents?.liveChatContinuation?.actions || [];
+
+            let participantes = new Set();
+
+            actions.forEach(act => {
+                const item = act.addChatItemAction?.item?.liveChatTextMessageRenderer;
+                if (item) {
+                    const author = item.authorName?.simpleText;
+                    const message = item.message?.runs?.map(r => r.text).join('').toLowerCase() || '';
+
+                    if (author && message.includes(hashtag)) {
+                        participantes.add(author);
+                    }
+                }
+            });
+
+            const listaParticipantes = Array.from(participantes);
+
+            if (listaParticipantes.length === 0) {
+                statusDiv.innerText = `Nenhum usuário encontrado enviando "${hashtag}" agora. O chat tá rolando?`;
+                return;
+            }
+
+            statusDiv.innerText = `${listaParticipantes.length} participante(s) encontrado(s) com a palavra "${hashtag}"! Sorteando...`;
+
+            let contador = 0;
+            winnerBox.style.display = 'block';
+            
+            const interval = setInterval(() => {
+                const randomTemp = listaParticipantes[Math.floor(Math.random() * listaParticipantes.length)];
+                winnerName.innerText = randomTemp;
+                contador++;
+
+                if (contador > 15) {
+                    clearInterval(interval);
+                    const ganhador = listaParticipantes[Math.floor(Math.random() * listaParticipantes.length)];
+                    winnerName.innerText = ganhador;
+                    statusDiv.innerText = 'Sorteio realizado com sucesso!';
+                }
+            }, 100);
+
+        } catch (err) {
+            console.error(err);
+            statusDiv.innerText = '❌ Erro de conexão ao tentar ler a live. Tente novamente em alguns segundos.';
+        }
+    }
+</script>
+
+</body>
+</html>
